@@ -1,0 +1,66 @@
+name: Günlük tarama
+on:
+  schedule:
+    # GitHub zamanlı işleri genelde 30-50 dk geç başlatır; içerik ~09:00, 13:00, 17:00, 21:00 TR'de hazır olur.
+    # Günlük Tarayıcım'dan (:40) ayrı saatte çalışır ki Gemini kotası çakışmasın.
+    - cron: '5 5 * * *'     # 08:05 TR: dersler, söz, çalışma sayfası + haberler, gündem, ilanlar
+    - cron: '5 9 * * *'     # 12:05 TR: haber, gündem ve ilan yenileme
+    - cron: '5 13 * * *'    # 16:05 TR
+    - cron: '5 17 * * *'    # 20:05 TR
+  workflow_dispatch:
+    inputs:
+      deneme:
+        description: 'Deneme: her şeyi yeniden üret ama kaydetme ve yayınlama'
+        type: boolean
+        default: false
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+concurrency:
+  group: gunluk
+  cancel-in-progress: false
+jobs:
+  tara:
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    environment:
+      name: github-pages
+      url: ${{ steps.dagit.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Tara
+        run: node tara.js
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          NTFY_TOPIC: gemi-tarayici-lvn9s3k75t
+          APP_URL: https://og-44.github.io/gemi-tarayici/
+          DENEME: ${{ inputs.deneme }}
+      - name: Kaydet
+        if: ${{ !inputs.deneme }}
+        run: |
+          git config user.name "gemi-tarayici-bot"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data
+          if git diff --cached --quiet; then echo "Değişiklik yok"; exit 0; fi
+          git commit -m "Günlük tarama $(TZ=Europe/Istanbul date +%F) [skip ci]"
+          for i in 1 2 3; do git pull --rebase origin main && git push origin main && exit 0; sleep 10; done
+          exit 1
+      - if: ${{ !inputs.deneme }}
+        run: node build.js
+      - if: ${{ !inputs.deneme }}
+        uses: actions/configure-pages@v5
+      - if: ${{ !inputs.deneme }}
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+      - id: dagit
+        if: ${{ !inputs.deneme }}
+        uses: actions/deploy-pages@v4
+      - name: Bildirim
+        if: ${{ always() && !inputs.deneme }}
+        run: |
+          if [ -f _bildirim.json ]; then curl -s -H "Content-Type: application/json; charset=utf-8" --data-binary @_bildirim.json https://ntfy.sh/; fi
